@@ -1,0 +1,259 @@
+name: DPRO DENTAL common UI R1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dpro-dental-common-ui-r1.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: dental-common-ui-r1
+  cancel-in-progress: false
+jobs:
+  apply-and-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated browser QA
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Patch verified source and run isolated QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/dpro-dental-r1"
+          mkdir -p "$tmp"
+          cat > "$tmp/dental-common-ui.js" <<'DENTAL_PAYLOAD_0'
+          (function(){
+            'use strict';
+            const O=window.DPRO_DENTAL_OWNER;
+            const iso=d=>d.toISOString().slice(0,10), parse=s=>{const d=new Date(s+'T00:00:00Z');if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||!Number.isFinite(+d)||iso(d)!==s)throw Error('日付が不正です');return d};
+            const add=(s,n)=>{const d=parse(s);d.setUTCDate(d.getUTCDate()+n);return iso(d)};
+            function bounds(date,mode){const d=parse(date);if(mode==='day')return [date,date];if(mode==='week'){const start=add(date,-((d.getUTCDay()+6)%7));return [start,add(start,6)]}const first=iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)));const last=iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)));return [first,last]}
+            function shift(date,mode,n){if(mode==='day')return add(date,n);if(mode==='week')return add(date,n*7);const d=parse(date);return iso(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+n,1)))}
+            const validStatuses=new Set(['pending','confirmed','arrived','waiting','in_treatment','payment_waiting','completed','cancel_requested','cancelled','no_show']);
+            function project(data,from,to){if(data?.ok!==true||data.clinic?.clinic_code!==O.CLINIC_CODE||data.date_from!==from||data.date_to!==to||!Array.isArray(data.reservations)||data.count!==data.reservations.length)throw Error('予約範囲の確認に失敗しました');if(data.reservations.length>=500)throw Error('取得上限500件に達しました。週間・日別に切り替えてください。');const ids=new Set();return data.reservations.map(r=>{if(!r.id||ids.has(r.id)||r.appointment_date<from||r.appointment_date>to||!validStatuses.has(r.status))throw Error('予約データの確認に失敗しました');parse(r.appointment_date);if(data.clinic.id&&r.clinic_id!==data.clinic.id)throw Error('医院の確認に失敗しました');ids.add(r.id);return {date:r.appointment_date,status:r.status,staff:r.staff_id?String(r.staff_id):'',name:String(r.staff_name||'担当者'),time:String(r.start_time||'').slice(0,5)}})}
+            function calendar(root,{openDay,ipad=false}={}){
+              let date=O.today(),mode='month',staff='',rows=null,seq=0,enabled=false,lastDate='',message='管理コード認証後に表示します。',loaded=false;
+              root.innerHTML='<div class="dental-cal-head"><h2>予約カレンダー</h2><div class="dental-modes" role="group" aria-label="表示期間"><button type="button" data-mode="month">月間</button><button type="button" data-mode="week">週間</button><button type="button" data-mode="day">日別</button></div></div><div class="dental-cal-controls"><button type="button" data-cal="prev" aria-label="前の期間">‹</button><strong class="dental-period"></strong><button type="button" data-cal="next" aria-label="次の期間">›</button><button type="button" data-cal="today">今日</button><button type="button" data-cal="refresh">更新</button><label>担当者 <select class="dental-staff" aria-label="担当者"><option value="">全員</option></select></label></div><p class="dental-status" role="status"></p><div class="dental-cal-grid"></div><div class="dental-cal-detail"></div>'+(ipad?'<p class="dental-cal-note">受付・待ち列操作は当日のみ。別日付は閲覧専用です。</p>':'<button class="owner-btn primary" type="button" data-cal="open">選択日の予約一覧を開く</button>')+'<p class="dental-cal-note">総予約件数は既存の予約カードと同じ定義（取消・未受診を含む）。完了・取消等は別表示します。</p>';
+              const q=s=>root.querySelector(s), grid=q('.dental-cal-grid'), detail=q('.dental-cal-detail');
+              function draw(){const [from,to]=bounds(date,mode);q('.dental-period').textContent=mode==='month'?date.slice(0,4)+'年'+Number(date.slice(5,7))+'月':from+(from===to?'':' ～ '+to);root.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('active',b.dataset.mode===mode);b.setAttribute('aria-pressed',String(b.dataset.mode===mode))});q('.dental-status').textContent=message;
+                const opts=new Map();(rows||[]).forEach(r=>{if(r.staff)opts.set(r.staff,r.name)});if(staff&&!opts.has(staff))opts.set(staff,'選択中の担当者');q('.dental-staff').replaceChildren(new Option('全員',''),...Array.from(opts,([id,name])=>new Option(name,id)));q('.dental-staff').value=staff;
+                grid.replaceChildren();detail.replaceChildren();const filtered=(rows||[]).filter(r=>!staff||r.staff===staff);const count=day=>filtered.filter(r=>r.date===day);const summary=list=>`総 ${list.length}件／完了 ${list.filter(r=>r.status==='completed').length}／取消等 ${list.filter(r=>['cancelled','no_show'].includes(r.status)).length}`;
+                if(mode!=='day'){grid.className='dental-cal-grid';for(const w of ['月','火','水','木','金','土','日']){const el=document.createElement('span');el.className='dental-weekday';el.textContent=w;grid.append(el)}const first=mode==='month'?add(from,-((parse(from).getUTCDay()+6)%7)):from;const last=mode==='month'?add(to,(7-parse(to).getUTCDay())%7):to;for(let d=first;d<=last;d=add(d,1)){const b=document.createElement('button');b.type='button';b.dataset.date=d;b.className='dental-day'+(d===date?' selected':'');b.disabled=!enabled||d<from||d>to;const top=document.createElement('span'),num=document.createElement('strong'),hint=document.createElement('small');top.textContent=Number(d.slice(-2))+'日';num.textContent=rows!==null&&d>=from&&d<=to?count(d).length+'件':'—';hint.textContent=rows!==null&&d>=from&&d<=to?'完 '+count(d).filter(r=>r.status==='completed').length:'';b.setAttribute('aria-label',d+' '+num.textContent);b.append(top,num,hint);grid.append(b)}}else grid.className='dental-cal-grid dental-day-mode';
+                const title=document.createElement('strong');title.textContent=date+' '+(rows===null?'未取得':summary(count(date)));detail.append(title);if(mode==='day'&&rows!==null){for(const r of count(date)){const el=document.createElement('div');el.className='dental-event';el.textContent=r.time+'　'+(r.staff?r.name:'担当未定')+'　'+(O.labels.reservation[r.status]||r.status);detail.append(el)}}if(q('[data-cal=open]'))q('[data-cal=open]').disabled=!enabled||rows===null;root.querySelectorAll('[data-mode],[data-cal]:not([data-cal=open]),.dental-staff').forEach(b=>b.disabled=!enabled);
+              }
+              async function load(){const token=++seq,code=O.getAdminCode();if(!enabled||!code){clear();return}rows=null;message='予約件数を取得中…';draw();const [from,to]=bounds(date,mode);try{const data=await O.api('/api/hybrid/owner/reservations',{params:{date_from:from,date_to:to}});if(token!==seq||code!==O.getAdminCode())return;rows=project(data,from,to);loaded=true;message='取得済み：'+from+' ～ '+to}catch(e){if(token!==seq||code!==O.getAdminCode())return;rows=null;loaded=false;message='取得できません。'+e.message}draw()}
+              function clear(){seq++;enabled=false;loaded=false;rows=null;staff='';message='管理コード認証後に表示します。';draw()}
+              root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!enabled||b.disabled)return;if(b.dataset.date){date=b.dataset.date;draw();return}if(b.dataset.mode){mode=b.dataset.mode;load();return}const action=b.dataset.cal;if(action==='prev'||action==='next'){date=shift(date,mode,action==='prev'?-1:1);load()}else if(action==='today'){date=O.today();load()}else if(action==='refresh'){load()}else if(action==='open'&&rows!==null)openDay?.(date)});
+              q('.dental-staff').addEventListener('change',()=>{staff=q('.dental-staff').value;draw()});draw();
+              return {clear,update(boardDate,refresh=true){if(!O.getAdminCode()){clear();return}enabled=true;if(lastDate!==boardDate){date=boardDate;lastDate=boardDate;loaded=false}if(refresh||!loaded)load();else draw()}};
+            }
+            function kpis(root,items,counts,onClick){root.replaceChildren();for(const [label,key,target,filter] of items){const b=document.createElement('button');b.type='button';b.className='owner-kpi dental-kpi';b.dataset.kpi=key;const l=document.createElement('span'),n=document.createElement('strong'),hint=document.createElement('small');l.textContent=label;n.textContent=counts?.[key]??'—';hint.textContent='詳細を確認';b.append(l,n,hint);b.addEventListener('click',()=>onClick(target,filter));root.append(b)}}
+            function resetAuth(){O.clearAdminCode();const u=new URL(location.href);u.searchParams.delete('demo');location.replace(u.toString())}
+            window.DPRO_DENTAL_UI={calendar,kpis,resetAuth,bounds,shift,project};
+          })();
+          DENTAL_PAYLOAD_0
+          cat > "$tmp/dental-common-ui.css" <<'DENTAL_PAYLOAD_1'
+          /* scoped DPRO DENTAL R1 */
+          .dental-shell{width:auto;max-width:1600px;margin:0 16px 0 236px;min-width:0}.dental-side{position:fixed;left:0;top:0;bottom:0;width:220px;background:#164e52;color:#fff;padding:18px 12px;display:flex;flex-direction:column;gap:8px;overflow:auto;z-index:30}.dental-side strong{font-size:20px}.dental-side nav{display:flex;flex-direction:column;gap:7px}.dental-side button,.dental-side a{display:block;text-align:left;white-space:normal;color:#fff;background:transparent;border:1px solid #ffffff32;border-radius:8px;min-height:44px;padding:9px 11px;text-decoration:none;font-weight:750;cursor:pointer}.dental-side button.active{background:#278078;border-color:#75b7a9;color:#fff}.dental-side-bottom{margin-top:auto;display:grid;gap:8px}.dental-shell .owner-top{position:static;flex-wrap:wrap}.dental-shell .owner-actions{max-width:100%}.dental-shell .owner-summary{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:14px}.dental-kpi{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;text-align:left;cursor:pointer;line-height:1.3;width:100%;color:var(--otext)}.dental-kpi span{font-size:15px;white-space:normal;overflow-wrap:anywhere}.dental-kpi strong{font-size:30px;line-height:1.2;display:block}.dental-kpi small{font-size:12px;color:var(--omuted);white-space:normal}.dental-kpi:hover,.dental-kpi:focus-visible{border-color:var(--omain2)}.dental-back{margin:12px 0;min-height:44px}.dental-calendar{margin-top:14px;min-width:0}.dental-cal-head,.dental-cal-controls,.dental-modes{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.dental-cal-head{justify-content:space-between}.dental-cal-controls{margin:8px 0}.dental-calendar button:not(.owner-btn),.dental-calendar select{border:1px solid var(--oline);border-radius:8px;background:#fff;color:var(--odeep);padding:7px 10px;min-height:44px;cursor:pointer}.dental-calendar button.active,.dental-calendar button.selected{background:#dcefeb;border-color:#167b72}.dental-calendar button:disabled{opacity:.55;cursor:default}.dental-cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.dental-weekday{text-align:center;font-size:13px;font-weight:bold}.dental-calendar .dental-day{min-width:0;padding:5px;display:flex;flex-direction:column;align-items:center;gap:3px;min-height:72px;overflow-wrap:anywhere;font-size:13px}.dental-day strong{font-size:17px;line-height:1.2}.dental-day small{font-size:11px}.dental-status,.dental-cal-note{font-size:13px;color:var(--omuted);overflow-wrap:anywhere}.dental-cal-detail{margin:14px 0;display:grid;gap:7px}.dental-event{padding:8px;background:#f2f8f6;border-radius:7px}.dental-shell .owner-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dental-shell .owner-panel,.dental-shell .owner-card{min-width:0;overflow-wrap:anywhere}.dental-shell .owner-row{flex-wrap:wrap}.dental-shell .owner-ipad-board{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dental-shell .owner-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dental-shell input,.dental-shell select{min-width:0;max-width:100%}
+          @media(max-width:1100px){.dental-shell .owner-grid,.dental-shell .owner-ipad-board{grid-template-columns:1fr}}
+          @media(max-width:760px){.dental-shell{margin:0 8px;max-width:none;width:auto}.dental-side{position:static;width:auto;border-radius:12px;margin:6px 0 12px;padding:12px}.dental-side nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.dental-side-bottom{grid-template-columns:repeat(2,minmax(0,1fr))}.dental-side button,.dental-side a{font-size:14px}.dental-shell .owner-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.dental-shell .owner-grid,.dental-shell .owner-form-grid{grid-template-columns:1fr}.dental-shell .owner-actions .owner-btn.light:not(.keep){display:inline-flex}.dental-shell .owner-actions{width:100%}.dental-shell .owner-top{padding:12px}.dental-calendar .dental-day{padding:3px 1px;min-height:63px;font-size:11px}.dental-day strong{font-size:13px}.dental-day small{font-size:10px}.dental-calendar{padding:8px}.dental-cal-controls{gap:4px}.dental-cal-controls strong{font-size:14px}.dental-calendar button:not(.owner-btn){padding:5px 7px}.dental-cal-grid{gap:2px}}
+          #dentalIpad .dental-back:not(.hidden){position:sticky;top:8px;z-index:25}#dentalIpad .owner-panel{scroll-margin-top:70px}.dental-side a:focus-visible,.dental-side button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+          DENTAL_PAYLOAD_1
+          cat > "$tmp/patch.py" <<'DENTAL_PAYLOAD_2'
+          from pathlib import Path
+          import subprocess,sys
+          src=Path(sys.argv[1]); root=Path('.')
+          expected={'hybrid-owner.html':'6dcaad79acfd1465d0aec61af83149c04ba3d2d3','hybrid-owner.js':'c80431565c98a1d70ef8efbe7c4b360d0b1a9e7f','hybrid-owner-ipad.html':'96e83b834ae52de66d1336c5ca0a207b5bde0198','hybrid-owner-ipad.js':'cf14ea9dce71fc878f2ef7d42492ce83ca92ccc3','hybrid-owner-common.js':'9940a912ed703225aa8fa78b2ef3bcd067dcc8da','hybrid-owner.css':'0c01e62dd7c1ff3c4aacf61e331b73d48bef669d','hybrid-config.js':'653a88a1b74357148f7dc52732804e271ecd8eee'}
+          def read(p):return p.read_bytes().decode('utf-8')
+          def write(p,s):p.write_bytes(s.encode('utf-8'))
+          def rep(s,a,b):
+           assert s.count(a)==1, f'anchor mismatch: {a[:100]}'
+           return s.replace(a,b)
+          for name,sha in expected.items():
+           assert subprocess.check_output(['git','hash-object',name],text=True).strip()==sha, 'Baseline changed: '+name
+          for name in ['dental-common-ui.js','dental-common-ui.css']:
+           assert not (root/name).exists(), 'Already exists: '+name
+           write(root/name,read(src/name))
+          css='<link rel="stylesheet" href="dental-common-ui.css?v=20261130r1">'
+          script='<script src="dental-common-ui.js?v=20261130r1"></script>'
+          def sidebar(ipad):
+           if ipad:
+            items=[('home','ダッシュボード'),('calendar','カレンダー（閲覧）'),('queue','来院受付・待ち列'),('reservations','次の予約'),('urgent','急患受付')]
+            more='<a href="hybrid-owner.html">PC管理画面</a><a href="scan-ipad.html">QR来院受付</a>'
+           else:
+            items=[('dashboard','ダッシュボード'),('calendar','カレンダー'),('today','予約一覧'),('urgent','急患受付'),('queue','来院受付・待ち列'),('phone','電話・窓口受付')]
+            more='<a href="hybrid-owner-ipad.html">受付iPad</a><a href="hybrid-owner-settings.html">医院設定</a><a href="scan-ipad.html">QR来院受付</a>'
+           return '<aside class="dental-side" aria-label="左メニュー"><strong>DPRO DENTAL</strong><small>'+('受付iPad' if ipad else '医院管理')+'</small><nav>'+''.join(f'<button type="button" class="{("active" if i==0 else "")}" data-nav="{key}">{label}</button>' for i,(key,label) in enumerate(items))+more+'</nav><div class="dental-side-bottom"><a href="guide-center.html" data-guide="1">操作ガイド</a>'+('' if ipad else '<a href="hybrid-system-check.html">SYSTEM CHECK</a>')+'</div></aside>'
+          for ipad,name in [(False,'hybrid-owner.html'),(True,'hybrid-owner-ipad.html')]:
+           p=root/name;s=read(p)
+           s=rep(s,'<link rel="stylesheet" href="hybrid-owner.css">','<link rel="stylesheet" href="hybrid-owner.css">'+css)
+           if not ipad:
+            s=rep(s,'<main id="appView" class="owner-page hidden">','<main id="appView" class="owner-page dental-shell hidden">'+sidebar(False))
+            s=rep(s,'<div class="owner-toolbar"><nav class="owner-tabs"><button class="owner-tab active" data-tab="today">本日の予約</button><button class="owner-tab" data-tab="urgent">急患受付</button><button class="owner-tab" data-tab="queue">待ち列</button><button class="owner-tab" data-tab="phone">電話・窓口受付</button></nav></div>','<button id="dentalBack" class="owner-btn light dental-back hidden" type="button">← 元の画面へ戻る</button>')
+            s=rep(s,'<section id="summary" class="owner-summary"></section>','<section id="summary" class="owner-summary"></section><section id="dentalCalendar" class="owner-panel dental-calendar"></section>')
+            s=rep(s,'id="tab-today" class="owner-tab-panel"','id="tab-today" class="owner-tab-panel hidden"')
+            s=rep(s,'id="logoutButton"','id="logoutButton" data-keep-enabled="1"')
+            s=rep(s,'<script src="hybrid-owner.js"></script>',script+'<script src="hybrid-owner.js?v=20261130r1"></script>')
+           else:
+            s=rep(s,'<main class="owner-page">','<main class="owner-page dental-shell" id="dentalIpad">'+sidebar(True))
+            s=rep(s,'id="pcLink" class="owner-btn primary">PC管理</a>','id="pcLink" class="owner-btn primary">PC管理</a><button id="ipadLogout" class="owner-btn light keep" type="button">管理コード削除</button>')
+            s=rep(s,'<section id="summary" class="owner-summary" style="margin-top:14px"></section>','<button id="dentalBack" class="owner-btn light dental-back hidden" type="button">← 元の画面へ戻る</button><section id="summary" class="owner-summary" style="margin-top:14px"></section>')
+            s=rep(s,'<div class="owner-auto">20秒ごとに自動更新します。</div>','<section id="dentalCalendar" class="owner-panel dental-calendar"></section><div class="owner-auto">20秒ごとに当日情報を自動更新します。</div>')
+            s=rep(s,'<script src="hybrid-owner-ipad.js"></script>',script+'<script src="hybrid-owner-ipad.js?v=20261130r1"></script>')
+           write(p,s)
+          p=root/'hybrid-owner.js';s=read(p)
+          start=s.index('  function renderSummary(){');end=s.index('  function staffOptions',start)
+          s=s[:start]+'''  const UI=window.DPRO_DENTAL_UI;
+            let tab='dashboard',filter='',history=[];
+            const cal=UI.calendar($("dentalCalendar"),{openDay:date=>{boardDate.value=date;state.date=date;navigate('today');load()}});
+            function navigate(target,status='',back=false){
+              if(!back&&target!==tab)history.push([tab,filter,window.scrollY]);
+              tab=target;filter=status;
+              $("summary").classList.toggle('hidden',target!=='dashboard');
+              $("dentalCalendar").classList.toggle('hidden',!['dashboard','calendar'].includes(target));
+              document.querySelectorAll('.owner-tab-panel').forEach(x=>x.classList.toggle('hidden',x.id!=='tab-'+target));
+              document.querySelectorAll('[data-nav]').forEach(x=>{x.classList.toggle('active',x.dataset.nav===target);x.setAttribute('aria-current',x.dataset.nav===target?'page':'false')});
+              $("dentalBack").classList.toggle('hidden',history.length===0);
+              renderReservations();renderUrgent();renderQueue();window.scrollTo(0,0);
+            }
+            function renderSummary(){UI.kpis($("summary"),[
+              ['予約','reservations_total','today',''],['確認待ち','reservations_pending','today','pending'],['急患','urgent_total','urgent',''],['急患確認待ち','urgent_pending','urgent','pending'],['待機中','queue_waiting','queue','waiting'],['診療中','in_treatment','queue','in_treatment']
+            ],state.today?.counts,navigate)}
+            $("dentalBack").addEventListener('click',()=>{const prev=history.pop();if(prev){navigate(prev[0],prev[1],true);window.scrollTo(0,prev[2])}});
+            document.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.nav)));
+          ''' +s[end:]
+          for name in ['reservations','urgent_requests','queue_entries']:
+           a=f'const rows=state.today?.{name}||[];';b=f'const rows=(state.today?.{name}||[]).filter(r=>!filter||r.status===filter);'
+           s=rep(s,a,b)
+          # Filtering must not affect other hidden panels; when navigating to them the filter is reset.
+          s=rep(s,'if(!b.dataset.keepEnabled)b.disabled=on','if(!b.dataset.keepEnabled&&!b.closest("#dentalCalendar"))b.disabled=on')
+          s=rep(s,'fillMaster();renderAll();','fillMaster();renderAll();cal.update(state.date);')
+          s=rep(s,'}catch(e){if(e.status===401){logout();return}O.show(mainMessage,"error",e.message)}finally{setBusy(false)}','}catch(e){if(e.status===401){logout();return}state.today=null;renderAll();cal.clear();O.show(mainMessage,"error",e.message)}finally{setBusy(false)}')
+          s=rep(s,'function logout(){O.clearAdminCode();appView.classList.add("hidden");loginView.classList.remove("hidden");adminCode.value=""}','function logout(){cal.clear();state.master=null;state.today=null;state.selectedPatient=null;appView.classList.add("hidden");appView.replaceChildren();UI.resetAuth()}')
+          s=rep(s,'    if(b.dataset.tab){document.querySelectorAll(".owner-tab").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll(".owner-tab-panel").forEach(x=>x.classList.add("hidden"));$("tab-"+b.dataset.tab).classList.remove("hidden");return}\n','')
+          write(p,s)
+          p=root/'hybrid-owner-ipad.js';s=read(p)
+          start=s.index('function summary(');end=s.index('function qButtons',start)
+          s=s[:start]+'''const UI=window.DPRO_DENTAL_UI, cal=UI.calendar($("dentalCalendar"),{ipad:true});
+          let previous=null,queueFilter='';
+          function applyQueueFilter(){document.querySelectorAll('#queue [data-dental-queue-status]').forEach(el=>el.hidden=!!queueFilter&&el.dataset.dentalQueueStatus!==queueFilter);const heading=$("queue").previousElementSibling;if(heading)heading.textContent=queueFilter==='waiting'?'待ち列（待機中）':queueFilter==='in_treatment'?'待ち列（診療中）':'待ち列'}
+          function navigate(target,status=''){const el=target==='home'?$("summary"):target==='calendar'?$("dentalCalendar"):$(target)?.closest('.owner-panel');if(!el)return;queueFilter=target==='queue'?status:'';applyQueueFilter();if(target!=='home'&&previous===null)previous=window.scrollY;$("dentalBack").classList.toggle('hidden',target==='home');document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===target));el.scrollIntoView({block:'start'});if(target==='home')previous=null}
+          $("dentalBack").addEventListener('click',()=>{const y=previous??0;previous=null;queueFilter='';applyQueueFilter();$("dentalBack").classList.add('hidden');document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav==='home'));window.scrollTo(0,y)});
+          document.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.nav)));
+          function logout(){cal.clear();$("dentalIpad").replaceChildren();O.clearAdminCode();location.replace('hybrid-owner.html')}
+          $("ipadLogout").addEventListener('click',logout);
+          function summary(c){UI.kpis($("summary"),[['予約','reservations_total','reservations',''],['急患','urgent_total','urgent',''],['待機','queue_waiting','queue','waiting'],['診療中','in_treatment','queue','in_treatment']],c,navigate)}
+          ''' +s[end:]
+          s=rep(s,'O.clear($("message"))}catch(e){O.show($("message"),"error",e.message)}finally{loading=false}}','O.clear($("message"));applyQueueFilter();cal.update(O.today(),false)}catch(e){if(e.status===401){logout();return}summary(null);for(const id of ["queue","reservations","urgent"])$(id).textContent="未取得";cal.clear();O.show($("message"),"error",e.message)}finally{loading=false}}')
+          s=rep(s,'<article class="owner-card queue" style="margin-bottom:10px">','<article class="owner-card queue" data-dental-queue-status="${O.esc(q.status)}" style="margin-bottom:10px">')
+          # Ensure return button accessible near target on iPad: sticky position below top of viewport.
+          write(p,s)
+          for name in ['hybrid-owner.js','hybrid-owner-ipad.js','dental-common-ui.js']:
+           subprocess.run(['node','--check',name],check=True)
+          print('PASS exact baseline; scoped frontend patch; JS syntax')
+          DENTAL_PAYLOAD_2
+          cat > "$tmp/qa.py" <<'DENTAL_PAYLOAD_3'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright,expect
+          from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
+          import threading,json,datetime,os
+          class Quiet(SimpleHTTPRequestHandler):
+           def log_message(self,*a):pass
+          server=ThreadingHTTPServer(('127.0.0.1',0),Quiet);threading.Thread(target=server.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{server.server_port}'
+          checks=[]; requests=[]
+          def ok(x):checks.append(x);print('PASS '+x,flush=True)
+          clinic={'id':'demo-clinic','clinic_code':'dpro_dental_demo','clinic_name':'架空デモ歯科'}
+          today=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat()
+          def row(i,status,staff):return {'id':f'res-{i}','clinic_id':clinic['id'],'appointment_date':today,'start_time':f'{9+i:02}:00:00','status':status,'staff_id':staff,'staff_name':'担当A' if staff=='a' else '担当B','patient_name':'架空患者'+str(i),'reservation_no':'R'+str(i),'menu_name':'検診','source':'phone'}
+          rows=[row(0,'pending','a'),row(1,'confirmed','b'),row(2,'completed','a'),row(3,'cancelled','b')]
+          urgent=[{'id':'u1','patient_name':'架空急患','status':'pending','request_no':'U1','symptom_category':'other'},{'id':'u2','patient_name':'架空急患2','status':'reviewing','request_no':'U2','symptom_category':'other'}]
+          queue=[{'id':'q1','patient_name':'架空待機','status':'waiting','queue_number':1,'source_type':'reservation'},{'id':'q2','patient_name':'架空診療','status':'in_treatment','queue_number':2,'source_type':'reservation'}]
+          counts={'reservations_total':4,'reservations_pending':1,'urgent_total':2,'urgent_pending':1,'queue_waiting':1,'in_treatment':1}
+          master={'ok':True,'clinic':clinic,'settings':{},'menus':[{'id':'m','menu_name':'検診','duration_minutes':30,'phone_booking_enabled':True}],'staff':[{'id':'a','staff_name':'担当A','is_bookable':True},{'id':'b','staff_name':'担当B','is_bookable':True}],'resources':[]}
+          scenario={'fail':False,'limit':False}
+          from urllib.parse import urlsplit,parse_qs
+          
+          def handle(route):
+           r=route.request;u=urlsplit(r.url)
+           if r.url.startswith(base+'/'):return route.continue_()
+           if u.hostname!='dpro-dental-hybrid-api.dpromstk2000.workers.dev':return route.abort()
+           requests.append((r.method,u.path));assert r.method=='GET','unexpected write'
+           q=parse_qs(u.query);headers={'access-control-allow-origin':'*'}
+           def send(d,status=200):route.fulfill(status=status,headers=headers,content_type='application/json',body=json.dumps(d,ensure_ascii=False))
+           if r.headers.get('x-dpro-admin-code')!='1234':return send({'ok':False,'message':'管理コードエラー'},401)
+           assert q.get('clinic_code')==['dpro_dental_demo']
+           if u.path.endswith('/master-data'):return send(master)
+           if u.path.endswith('/today'):
+            date=q['date'][0];return send({'ok':True,'clinic':clinic,'date':date,'counts':counts if date==today else {k:0 for k in counts},'reservations':rows if date==today else [],'urgent_requests':urgent if date==today else [],'queue_entries':queue if date==today else [],'settings':{},'board':[]})
+           if u.path.endswith('/reservations'):
+            a,b=q['date_from'][0],q['date_to'][0];assert 0<=(datetime.date.fromisoformat(b)-datetime.date.fromisoformat(a)).days<=41
+            if scenario['fail']:return send({'ok':False,'message':'模擬取得エラー'},503)
+            items=rows if a<=today<=b else []
+            if scenario['limit']:items=[dict(row(0,'confirmed','a'),id=f'limit-{i}',appointment_date=a) for i in range(500)]
+            return send({'ok':True,'clinic':clinic,'date_from':a,'date_to':b,'count':len(items),'reservations':items})
+           raise AssertionError('unexpected API '+u.path)
+          with sync_playwright() as pw:
+           browser=pw.chromium.launch(headless=True,args=['--no-sandbox'])
+           for file,width,height in [('hybrid-owner.html',1440,900),('hybrid-owner.html',390,844),('hybrid-owner-ipad.html',1024,768)]:
+            tag=f'{file} {width}';ctx=browser.new_context(viewport={'width':width,'height':height});ctx.route('**/*',handle);page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+            ipad='ipad' in file
+            if ipad:
+             # Existing tab-scoped code, no public automatic login added.
+             ctx.add_init_script("if(location.pathname.endsWith('hybrid-owner-ipad.html')) sessionStorage.setItem('dproDentalHybridOwner:dpro_dental_demo:adminCode','1234')")
+            page.goto(base+'/'+file);expect(page.locator('.dental-side')).to_have_count(1)
+            if not ipad:
+             expect(page.locator('#loginView')).to_be_visible();expect(page.locator('#appView')).to_be_hidden();ok(tag+' unauthenticated locked')
+             page.locator('#adminCode').fill('1234');page.locator('#loginButton').click()
+            expect(page.locator('.dental-status')).to_contain_text('取得済み',timeout=15000);expect(page.locator('.dental-side-bottom [data-guide]')).to_be_visible();ok(tag+' login and left guide')
+            expect(page.locator(f'[data-date="{today}"] strong')).to_have_text('4件');ok(tag+' month count')
+            page.locator('[data-mode=week]').click();expect(page.locator('.dental-status')).to_contain_text('取得済み');expect(page.locator(f'[data-date="{today}"] strong')).to_have_text('4件');ok(tag+' week')
+            page.locator('[data-mode=day]').click();expect(page.locator('.dental-event')).to_have_count(4);page.locator('.dental-staff').select_option('a');expect(page.locator('.dental-event')).to_have_count(2);page.locator('.dental-staff').select_option('');ok(tag+' day and staff')
+            scenario['limit']=True;page.locator('[data-cal=refresh]').click();expect(page.locator('.dental-status')).to_contain_text('500件');expect(page.locator('.dental-event')).to_have_count(0);scenario['limit']=False;ok(tag+' cap not false count')
+            scenario['fail']=True;page.locator('[data-cal=refresh]').click();expect(page.locator('.dental-status')).to_contain_text('取得できません');scenario['fail']=False;page.locator('[data-cal=refresh]').click();expect(page.locator('.dental-event')).to_have_count(4);ok(tag+' failure and recovery')
+            if not ipad:
+             page.locator('[data-cal=open]').click();expect(page.locator('#reservationList .owner-card')).to_have_count(4);expect(page.locator('#tab-today')).to_be_visible();page.locator('#dentalBack').click();expect(page.locator('#dentalCalendar')).to_be_visible();ok(tag+' calendar to day and back')
+             for key,panel,num in [('reservations_pending','reservationList',1),('urgent_pending','urgentList',1),('queue_waiting','queueList',1),('in_treatment','queueList',1)]:
+              page.locator(f'[data-kpi={key}]').click();expect(page.locator('#'+panel)).to_be_visible();expect(page.locator('#'+panel+' .owner-card')).to_have_count(num);page.locator('#dentalBack').click();expect(page.locator('#summary')).to_be_visible()
+             ok(tag+' card filters and return')
+             page.locator('[data-nav=phone]').click();expect(page.locator('#phoneReservationForm')).to_be_visible();expect(page.locator('#walkInForm')).to_be_visible();page.locator('#dentalBack').click();ok(tag+' existing phone/counter forms')
+            else:
+             page.locator('[data-kpi=queue_waiting]').click();expect(page.locator('#queue [data-dental-queue-status=waiting]')).to_be_visible();expect(page.locator('#queue [data-dental-queue-status=in_treatment]')).to_be_hidden();page.locator('#dentalBack').click();expect(page.locator('#queue [data-dental-queue-status=in_treatment]')).to_be_visible();ok(tag+' queue card and back')
+             expect(page.locator('[data-cal=open]')).to_have_count(0);expect(page.locator('#phoneReservationForm')).to_have_count(0);ok(tag+' iPad current-day operations preserved')
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2'),tag+' viewport overflow';ok(tag+' viewport')
+            page.locator('#ipadLogout' if ipad else '#logoutButton').click();expect(page.locator('#loginView')).to_be_visible();assert not page.evaluate("sessionStorage.getItem('dproDentalHybridOwner:dpro_dental_demo:adminCode')");expect(page.locator('.dental-event')).to_have_count(0);ok(tag+' logout clears session and data')
+            assert not errors,tag+': '+str(errors);ok(tag+' no page errors');ctx.close()
+           browser.close()
+          assert requests and all(m=='GET' for m,p in requests);ok('all API requests mocked; no real API calls or writes');print(f'RESULT {len(checks)}/{len(checks)} browser mock checks passed',flush=True)
+          DENTAL_PAYLOAD_3
+          python "$tmp/patch.py" "$tmp"
+          python "$tmp/qa.py" 2>&1 | tee "$tmp/qa-results.txt"
+      - name: Upload QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dental-common-ui-r1-qa
+          path: ${{ runner.temp }}/dpro-dental-r1/qa-results.txt
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Commit verified frontend only
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- hybrid-owner.html hybrid-owner.js hybrid-owner-ipad.html hybrid-owner-ipad.js dental-common-ui.js dental-common-ui.css
+          git diff --cached --check
+          git commit -m 'DPRO DENTAL common UI R1 (frontend only)'
+          git push origin HEAD:main
+      - name: Request Pages publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
