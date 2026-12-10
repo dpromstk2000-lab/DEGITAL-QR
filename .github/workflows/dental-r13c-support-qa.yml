@@ -346,6 +346,40 @@ jobs:
           PYTHON_STAGE
           git rev-parse HEAD > "$RUNNER_TEMP/dental-r13c-qa/checkout-head.txt"
           for f in dental-r13c-*.js; do node --check "$f"; done
+      - name: Correct QA close race and print counter
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PYTHON_QA_FIX'
+          from pathlib import Path
+          import os
+          p=Path(os.environ['RUNNER_TEMP'])/'dental-r13c-qa'/'remote_qa.py'
+          s=p.read_text()
+          def replace(old,new):
+           global s
+           assert s.count(old)==1, f'QA patch anchor mismatch: {old[:100]}'
+           s=s.replace(old,new,1)
+          replace('from playwright.sync_api import sync_playwright,expect','from playwright.sync_api import sync_playwright,expect,Error as PlaywrightError')
+          replace('import os,threading,json,datetime,hashlib,re,subprocess,unicodedata,sys','import os,threading,json,datetime,hashlib,re,subprocess,unicodedata,sys,traceback')
+          replace("tests.append({'test':name,'status':'FAIL','detail':str(e)[:1000]});print('FAIL',name,str(e)[:500],flush=True)","detail=traceback.format_exc();tests.append({'test':name,'status':'FAIL','detail':detail});print('FAIL',name,detail,flush=True)")
+          replace("pp.locator('#ds-close-tab').click();pp.wait_for_event('close',timeout=6000) if not pp.is_closed() else None", """parent=btn.page
+           expect(pp.locator('#ds-close-tab')).to_be_visible()
+           with pp.expect_event('close',timeout=6000):
+            try:pp.locator('#ds-close-tab').click(no_wait_after=True)
+            except PlaywrightError as e:
+             if not pp.is_closed() or 'Target page, context or browser has been closed' not in str(e):raise
+           assert pp.is_closed() and not parent.is_closed() and parent in ctx.pages, 'popup did not close independently'""")
+          replace("p.evaluate('window.__calls=0;window.print=()=>window.__calls++');p.locator('#ds-print').click();assert p.evaluate('window.__calls')==1;", "p.evaluate('() => {window.__calls=0;window.print=()=>{window.__calls++;};}');assert p.evaluate('window.__calls')==0,'print counter initial value';p.locator('#ds-print').click();assert p.evaluate('window.__calls')==1,'print button must invoke window.print exactly once';")
+          replace("p.locator('#ds-close-tab').click();assert p.is_closed() or p.locator('#ds-close-help').is_visible();", """try:p.locator('#ds-close-tab').click(no_wait_after=True)
+            except PlaywrightError as e:
+             if not p.is_closed() or 'Target page, context or browser has been closed' not in str(e):raise
+            assert p.is_closed() or p.locator('#ds-close-help').is_visible(),'direct URL close fallback';""")
+          # The direct URL assertion follows other statements on a single line, so put try on a new line.
+          s=s.replace("=='hybrid.html';try:","=='hybrid.html'\n  try:")
+          compile(s,str(p),'exec')
+          p.write_text(s)
+          print('QA harness correction applied: independent close event, print counter, full failure traceback.')
+          PYTHON_QA_FIX
       - name: Isolated browser QA (no production API or writes)
         shell: bash
         run: |
