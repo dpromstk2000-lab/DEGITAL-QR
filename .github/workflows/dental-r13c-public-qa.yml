@@ -1,0 +1,224 @@
+name: DENTAL R13C published read-only QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/dental-r13c-public-qa.yml
+permissions:
+  contents: read
+concurrency:
+  group: dental-r13c-public-qa
+  cancel-in-progress: true
+jobs:
+  public-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install read-only browser and Japanese PDF dependencies
+        run: |
+          python -m pip install playwright pypdf lxml
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk poppler-utils
+      - name: Prepare public-only QA (no repository edits)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dental-r13c-public-qa"
+          cat > "$RUNNER_TEMP/dental-r13c-public-qa/expected.json" <<'DPRO_EXPECTED'
+          {
+            "admin.html": "08fba786b44703366b22637634bfb2815a585df7090c4a63afc7f0c1c6420a9b",
+            "checkin.html": "deb094367ab35fda945d04e7e6b81bb95dc1b75e722abdfb8367f901af913291",
+            "dental-r13c-data.js": "88e85ff1e8a0f91cfa3aa514c7b70946bfcc5b881d51fcf7b3fdea3661dfc440",
+            "dental-r13c-demo-data.js": "dd1e618492e61467b122623207ecc1885eadacaa3dba38fdf302d72c295f1892",
+            "dental-r13c-demo-owner.js": "376fe3b8a31096a689a74c0cd93402a5bb9b787f936ee66e0c0ac3d72f687bfb",
+            "dental-r13c-demo.css": "d9fc7bc7b28b419f730a1277de0ff15aef2ddd3079a54628b2424d45096b378e",
+            "dental-r13c-demo.html": "c2380c7d2b72ebbdd4fd96d8ac91dff3d8b427756f1d05e7945ce6893f3df3d6",
+            "dental-r13c-doc.js": "c60e57a93b2ac99b8d2d03fe47b0eab124e870fb0bcbe12d9a672afe99ea415f",
+            "dental-r13c-entry.js": "99cda1913226a32f72d8e05701fa0e6ed3b076f5dbd52b641b6ac76ad7bd1a1c",
+            "dental-r13c-guide.html": "45807f32e5bf1092023cf9d1f83bf4e4284fcf569fe33fe3557c3259c48fa807",
+            "dental-r13c-print.html": "b608c8da97b66393829089fb97d0c0b062fc60df5d6d005860b206424e68d502",
+            "dental-r13c-support.css": "05b92e93ddf47e9c917cd972b2ac41e4f36d6f5879155ca63de2e0e2763afd0d",
+            "dental-r13c-tutorial.js": "1676a0aa775c2a628ce2f0f0428cd8193f37bc51a00b44662c9e83032126abc0",
+            "doctor.html": "f34363f74c2d1f34dac9ed860db037d738adae194b9264bf069fdaddeb445a5c",
+            "hybrid-owner-ipad.html": "8bd225d1b57bb5f03d7c8a04820fe35d4854f86a5912b0b0d54324bc2de6a99b",
+            "hybrid-owner-settings.html": "47b7da077b3971ddecc3edd5a76cbc2b8d54449998de49c4c49a03776272c6dd",
+            "hybrid-owner.html": "469553504ad624b95a7ace5992fe6004399d4136347996d2dc4ebc1b1ae5c583",
+            "hybrid.html": "139ee46398d28c056eccc79b9984ead94c7cad1cbb775fed69531170d5d6e2bd",
+            "member.html": "9480ca5dc62c1efdbc6ad5e94137c31bd31bde74d921dc2bc9d713fa15903368",
+            "owner.html": "eac2ffcf5b4268a440b80ad07153bc6bc587c9ea3498206f1e705db1ae1a364a",
+            "reservation-status.html": "b5a807cf91b6001f2883c2db872e25adb4f369f53af9fe7c88f00cc7d3cb9397",
+            "reservation.html": "98ade66fd6989811e9c95c6c19c9f46ff43582969d04eb7c4a30020f17a480ef",
+            "scan-ipad.html": "77ae0e5dfa85fbacdf7febb6d94dfa36a52a17eba0a2b154b009cfbee06e0f62",
+            "scan-pc.html": "535aa31b63204380871130cbc3d0fc430c5db39d1a91c1b5542d69afbd363cef",
+            "scan.html": "0aca904e08775499c328cf25ebdc3368a4f2ccb7a7d67a2ec35f0176fb487319",
+            "urgent.html": "e479cb290bc3fad398729e1565e6774e3e4ca9904295fa61ce4152bedd03f022",
+            "hybrid-owner.js": "695e73045001c268ef314feed2b706b3cb3c43e32626c505716f724252794bcd",
+            "hybrid-owner.css": "afa3baf4c8c1f2a65c5fc5f819f8d862f0e1e9f1b6503d06db4592d5796945a6",
+            "hybrid-owner-common.js": "3ad5695c371b9a3d28bb028d3b72ac62e3913a818754a92c17ac22572a8658b9",
+            "hybrid-config.js": "9a0ff907eb550dad69ce360ca00b8e3a829592ad7915cb3da4005d103c0fe6fd",
+            "config.js": "6720264c8333de2aac91ee53fc60fd0fd444d5df31fd04a814712198ae5bacdc",
+            "dental-common-ui.css": "387d1d8a9fcd62dc9af5011f14d195772411dbf5a9a2a1be2cc88bf9e9efb670",
+            "dental-common-ui.js": "939edc58cd0bd1a835ca6f3683a704d3d6fe6734138ddeff56485f99cfd97196"
+          }
+          DPRO_EXPECTED
+          cat > "$RUNNER_TEMP/dental-r13c-public-qa/public_qa.py" <<'DPRO_QA'
+          from pathlib import Path
+          from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+          from playwright.sync_api import sync_playwright,expect,Error as PlaywrightError
+          from urllib.parse import urlsplit,parse_qs
+          from urllib.request import urlopen,Request
+          import time
+          from lxml import html,etree
+          from pypdf import PdfReader
+          import os,threading,json,datetime,hashlib,re,subprocess,unicodedata,sys,traceback
+          R=Path.cwd();O=Path(os.environ['RUNNER_TEMP'])/'dental-r13c-public-qa';O.mkdir(exist_ok=True);manifest=json.loads((O/'expected.json').read_text());tests=[];writes=[];blocked=[];errors=[];pdfs=[]
+          base='https://dpromstk2000-lab.github.io/DEGITAL-QR'
+          clinic={'id':'qa-fixture-clinic','clinic_code':'dpro_dental_demo','clinic_name':'架空QA歯科'}
+          today=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().isoformat();counts={'reservations_total':0,'reservations_pending':0,'urgent_total':0,'urgent_pending':0,'queue_waiting':0,'in_treatment':0}
+          master={'ok':True,'clinic':clinic,'settings':{},'menus':[{'id':'m','menu_name':'架空検診','duration_minutes':30,'phone_booking_enabled':True}],'staff':[],'resources':[]}
+          def route(r):
+           q=r.request;u=urlsplit(q.url);method=q.method
+           if method not in ('GET','HEAD','OPTIONS'):
+            writes.append({'method':method,'path':u.path});return r.abort()
+           if method in ('GET','HEAD') and q.url.startswith(base+'/') and u.path.removeprefix('/DEGITAL-QR/') in manifest:return r.continue_()
+           if u.hostname=='dpro-dental-hybrid-api.dpromstk2000.workers.dev':
+            params=parse_qs(u.query);headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET, OPTIONS'}
+            def send(d,status=200):return r.fulfill(status=status,headers=headers,content_type='application/json',body=json.dumps(d,ensure_ascii=False))
+            if method=='OPTIONS':return r.fulfill(status=204,headers=headers)
+            if q.headers.get('x-dpro-admin-code')!='1234':return send({'ok':False,'message':'模擬認証エラー'},401)
+            if params.get('clinic_code')!=['dpro_dental_demo']:return send({'ok':False,'message':'模擬医院コードエラー'},403)
+            if u.path.endswith('/master-data'):return send(master)
+            if u.path.endswith('/today'):return send({'ok':True,'clinic':clinic,'date':params.get('date',[today])[0],'counts':counts,'reservations':[],'urgent_requests':[],'queue_entries':[],'settings':{},'board':[]})
+            if u.path.endswith('/reservations'):return send({'ok':True,'clinic':clinic,'date_from':params['date_from'][0],'date_to':params['date_to'][0],'count':0,'reservations':[]})
+           blocked.append({'method':method,'host':u.hostname,'path':u.path});return r.abort()
+          def test(name,fn):
+           try:
+            detail=fn();tests.append({'test':name,'status':'PASS','detail':detail});print('PASS',name,flush=True)
+           except Exception as e:
+            detail=traceback.format_exc();tests.append({'test':name,'status':'FAIL','detail':detail});print('FAIL',name,detail,flush=True)
+          def install(ctx):
+           ctx.route('**/*',route);ctx.on('page',lambda p:p.on('pageerror',lambda e:errors.append(str(e))))
+          def assert_role(p,role):
+           assert parse_qs(urlsplit(p.url).query).get('role')==[role];expect(p.locator('.ds-role[aria-pressed=true]')).to_have_count(1);assert p.evaluate('DENTAL_R13C_ROLES.find(r=>r.id===new URLSearchParams(location.search).get("role")).name') in p.locator('#ds-role-heading').inner_text()
+          def bounds(d):return d.evaluate('(d)=>{const r=d.getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&d.scrollWidth<=d.clientWidth+1}')
+          def pop(ctx,btn,role,kind):
+           with ctx.expect_page(timeout=6000) as info:btn.click()
+           pp=info.value;pp.wait_for_load_state('domcontentloaded');assert '/dental-r13c-'+kind+'.html?' in pp.url;assert_role(pp,role);assert pp.evaluate('window.opener===null');parent=btn.page
+           expect(pp.locator('#ds-close-tab')).to_be_visible()
+           with pp.expect_event('close',timeout=6000):
+            try:pp.locator('#ds-close-tab').click(no_wait_after=True)
+            except PlaywrightError as e:
+             if not pp.is_closed() or 'Target page, context or browser has been closed' not in str(e):raise
+           assert pp.is_closed() and not parent.is_closed() and parent in ctx.pages, 'popup did not close independently'
+          def check_public(f,expected):
+           assert hashlib.sha256((R/f).read_bytes()).hexdigest()==expected, 'checkout differs from approved published artifact'
+           request=Request(base+'/'+f+'?dpro_public_qa=1d73743',headers={'Cache-Control':'no-cache','User-Agent':'DPRO-Dental-Public-ReadOnly-QA'})
+           last=None
+           for attempt in range(3):
+            try:
+             with urlopen(request,timeout=20) as resp:
+              assert resp.status==200 and resp.geturl().startswith(base+'/'), 'unexpected status or redirect'
+              payload=resp.read();actual=hashlib.sha256(payload).hexdigest();assert actual==expected,f'public hash mismatch: {actual}'
+              return {'status':resp.status,'sha256':actual,'bytes':len(payload)}
+            except Exception as e:
+             last=e
+             if attempt<2:time.sleep(3)
+           raise last
+          for f,expected in manifest.items():test('public_file_'+f,lambda f=f,expected=expected:check_public(f,expected))
+          if any(x['status']=='FAIL' for x in tests):
+           (O/'report.json').write_text(json.dumps({'scope':'public static source integrity; browser tests not run after failure','tests':tests,'pass':sum(x['status']=='PASS' for x in tests),'fail':sum(x['status']=='FAIL' for x in tests)},ensure_ascii=False,indent=2));sys.exit(1)
+          with sync_playwright() as pw:
+           b=pw.chromium.launch(headless=True,args=['--no-sandbox']);
+           for w in (1440,768,390,320):
+            ctx=b.new_context(viewport={'width':w,'height':900},service_workers='block');install(ctx);p=ctx.new_page();p.set_default_timeout(4000)
+            # actual existing business JS, not a fixture page. All API calls fulfilled locally.
+            def owner_runtime():
+             p.goto(base+'/hybrid-owner.html');expect(p.locator('#loginView')).to_be_visible();expect(p.locator('#appView')).not_to_be_visible();p.locator('#adminCode').fill('1234');p.locator('#loginButton').click();expect(p.locator('#appView')).to_be_visible();expect(p.locator('.dental-status')).to_contain_text('取得済み');expect(p.locator('#ds-support-top')).to_be_visible();assert p.locator('#ds-support-top .ds-green').get_attribute('href')=='dental-r13c-demo.html?tutorial=1';assert p.locator('.dental-side-bottom [data-guide]').is_hidden();p.locator('[data-nav=phone]').click();expect(p.locator('#phoneReservationForm')).to_be_visible();p.locator('#bookingName').fill('架空QA入力');before=p.url;entry=p.locator('#ds-support-entry');entry.click();d=p.locator('#ds-dialog');p.screenshot(path=str(O/f'owner_modal_{w}.png'));pop(ctx,d.locator('.ds-blue'),'owner','guide');expect(p.locator('#bookingName')).to_have_value('架空QA入力');assert p.url==before;entry.click();pop(ctx,d.locator('.ds-yellow'),'owner','print');expect(p.locator('#bookingName')).to_have_value('架空QA入力');assert p.url==before;p.locator('[data-nav=dashboard]').click();expect(p.locator('#ds-support-top')).to_be_visible();pop(ctx,p.locator('#ds-support-top .ds-blue'),'owner','guide');pop(ctx,p.locator('#ds-support-top .ds-yellow'),'owner','print');p.locator('#logoutButton').click();expect(p.locator('#loginView')).to_be_visible();assert not p.evaluate("sessionStorage.getItem('dproDentalHybridOwner:dpro_dental_demo:adminCode')");return 'actual Hybrid owner frontend, mock authenticated GET, no live API; tabs, input preservation, logout'
+            test(f'owner_runtime_{w}',owner_runtime)
+            def guide_all():
+             p.goto(base+'/dental-r13c-guide.html');rs=p.evaluate('DENTAL_R13C_ROLES.map(r=>({id:r.id,name:r.name,topics:r.topics.map(t=>t[0])}))');n=0
+             for i,r in enumerate(rs):
+              p.locator('.ds-role').nth(i).click();expect(p.locator('#ds-role-heading')).to_contain_text(r['name']);assert p.locator('#ds-topic details').count()>=3
+              for j,title in enumerate(r['topics']):
+               if w<=650:p.locator('#ds-topic-select').select_option(str(j))
+               else:p.locator('#ds-index button').nth(j).click()
+               expect(p.locator('#ds-topic h2')).to_contain_text(title);n+=1
+              assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+             p.locator('.ds-role').first.click();p.screenshot(path=str(O/f'guide_{w}.png'),full_page=True);return f'{n} topics'
+            test(f'guide_all_{w}',guide_all)
+            def demo_popup():
+             p.goto(base+'/hybrid-owner.html');expect(p.locator('#loginView')).to_be_visible();p.locator('#adminCode').fill('1234');p.locator('#loginButton').click();expect(p.locator('#appView')).to_be_visible();p.locator('#ds-support-entry').click();entry=p.locator('#ds-dialog .ds-green');assert entry.get_attribute('target')=='_blank';before=p.url
+             with ctx.expect_page(timeout=6000) as info:entry.click()
+             pp=info.value;pp.wait_for_load_state('domcontentloaded');expect(pp.locator('#ds-tutorial-card')).to_be_visible();assert urlsplit(pp.url).path=='/DEGITAL-QR/dental-r13c-demo.html';assert pp.evaluate('window.opener===null');assert p.url==before;pp.close();p.locator('#logoutButton').click();expect(p.locator('#loginView')).to_be_visible();return 'published owner frontend with mock login opens fixed dedicated demo in new tab, starts automatically'
+            test(f'demo_popup_{w}',demo_popup)
+            def demo_tutorial():
+             p.goto(base+'/dental-r13c-demo.html');expect(p.locator('#summary [data-kpi]').first).to_be_visible();expect(p.locator('#ds-demo-banner')).to_contain_text('閲覧専用DEMO');assert p.evaluate("document.querySelector('meta[http-equiv=Content-Security-Policy]').content.includes(\"connect-src 'none'\")");assert p.evaluate("sessionStorage.getItem('dproDentalHybridOwner:dpro_dental_demo:adminCode')===null")
+             assert p.evaluate("DPRO_DENTAL_OWNER.api('/api/hybrid/owner/reservations/create',{method:'POST',body:{}}).then(()=>false,()=>true)");assert p.evaluate("fetch('https://example.invalid/dental-r13c-csp-probe').then(()=>false,()=>true)")
+             p.locator('[data-nav=phone]').click();p.locator('#bookingName').fill('架空QA入力');p.locator('#bookingName').scroll_into_view_if_needed();p.locator('#ds-support-entry').click();initial=p.evaluate('DENTAL_DEMO_NAV.get()');g=p.locator('#ds-dialog .ds-green');assert g.evaluate('(e)=>e.tagName')=='BUTTON';count=len(ctx.pages);g.click();assert len(ctx.pages)==count
+             card=p.locator('#ds-tutorial-card');high=p.locator('#ds-tutorial-highlight');expect(card).to_be_visible();expect(p.locator('#ds-dialog')).not_to_be_visible()
+             for i in range(10):
+              expect(card).to_be_visible();expect(high).to_be_visible();expect(p.locator('#ds-step')).to_have_text(f'STEP {i+1} / 10');assert bounds(card);cr=card.bounding_box();hr=high.bounding_box();assert hr['width']>0 and hr['height']>0;assert not (cr['x']<hr['x']+hr['width'] and cr['x']+cr['width']>hr['x'] and cr['y']<hr['y']+hr['height'] and cr['y']+cr['height']>hr['y']),f'overlap at {i+1}'
+              if i==0:
+               p.screenshot(path=str(O/f'tutorial_{w}.png'));card.locator('#ds-tutorial-handle').focus();p.keyboard.press('ArrowRight');assert bounds(card)
+               h=card.locator('#ds-tutorial-handle').bounding_box();x=h['x']+20;y=h['y']+15;p.mouse.move(x,y);p.mouse.down();p.mouse.move(x+10,y+70,steps=4);p.mouse.up();assert bounds(card)
+              if i==1:
+               card.locator('[data-tut=prev]').click();expect(p.locator('#ds-step')).to_have_text('STEP 1 / 10');card.locator('[data-tut=next]').click();expect(p.locator('#ds-step')).to_have_text('STEP 2 / 10')
+              card.locator('[data-tut=next]').click()
+             expect(card).not_to_be_visible();assert p.evaluate('DENTAL_DEMO_NAV.get().tab')==initial['tab'];expect(p.locator('#bookingName')).to_have_value('架空QA入力');assert abs(p.evaluate('scrollY')-initial['y'])<3
+             p.locator('#ds-support-entry').click();p.locator('#ds-dialog .ds-green').click();p.keyboard.press('Escape');expect(card).not_to_be_visible();assert p.evaluate('DENTAL_DEMO_NAV.get().tab')=='phone'
+             p.locator('#ds-support-entry').click();p.locator('#ds-dialog .ds-green').click();p.locator('[data-nav=urgent]').scroll_into_view_if_needed();p.locator('[data-nav=urgent]').click();expect(card).not_to_be_visible();assert p.evaluate('DENTAL_DEMO_NAV.get().tab')=='urgent'
+             return '10 targets, bounds, prev/next, mouse/key drag, completion, input, scroll restoration, restart, manual navigation, local write rejection and CSP probe'
+            test(f'demo_tutorial_{w}',demo_tutorial);ctx.close()
+           for w in (320,390):
+            def touch(w=w):
+             ctx=b.new_context(viewport={'width':w,'height':640},has_touch=True,is_mobile=True,service_workers='block');install(ctx);p=ctx.new_page()
+             try:
+              p.goto(base+'/dental-r13c-demo.html?tutorial=1');card=p.locator('#ds-tutorial-card');expect(card).to_be_visible();handle=card.locator('#ds-tutorial-handle');h=handle.bounding_box();x=h['x']+20;y=h['y']+12;cdp=ctx.new_cdp_session(p);before=card.bounding_box();cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x,'y':y-60}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchCancel','touchPoints':[]});assert bounds(card);after=card.bounding_box();assert abs(after['y']-before['y'])>3 or abs(after['x']-before['x'])>3,'touch did not move card';expect(card.locator('[data-tut=next]')).to_be_visible();card.locator('[data-tut=next]').click();expect(p.locator('#ds-step')).to_have_text('STEP 2 / 10');return 'CDP touchStart/touchMove/touchCancel, narrow viewport'
+             finally:ctx.close()
+            test(f'demo_touch_{w}',touch)
+           ctx=b.new_context(viewport={'width':1440,'height':900},service_workers='block');install(ctx);p=ctx.new_page();p.goto(base+'/dental-r13c-print.html');rs=p.evaluate('DENTAL_R13C_ROLES.map(r=>({id:r.id,name:r.name,quick:r.quick.length,topics:r.topics.map(t=>t[0])}))')
+           norm=lambda s:re.sub(r'\s+','',unicodedata.normalize('NFKC',s)).replace('‧','・')
+           for r in rs:
+            for v in ('quick','detail'):
+             def printing(r=r,v=v):
+              p.goto(base+f'/dental-r13c-print.html?role={r["id"]}&version={v}');assert_role(p,r['id']);p.evaluate('() => {window.__calls=0;window.print=()=>{window.__calls++;};}');assert p.evaluate('window.__calls')==0,'print counter initial value';p.locator('#ds-print').click();assert p.evaluate('window.__calls')==1,'print button must invoke window.print exactly once';count=p.locator('.ds-print-item').count();assert count==(r['quick'] if v=='quick' else len(r['topics']));fn=O/f'{r["id"]}_{v}.pdf';p.pdf(path=str(fn),prefer_css_page_size=True,print_background=True);d=PdfReader(fn);assert len(d.pages)==1 if v=='quick' else len(d.pages)>=1
+              for pg in d.pages:assert abs(float(pg.mediabox.width)-595.28)<2 and abs(float(pg.mediabox.height)-841.89)<2 and (pg.extract_text() or '').strip()
+              if v=='detail':
+               content=norm(subprocess.check_output(['pdftotext','-layout',str(fn),'-']).decode());assert all(norm(t) in content for t in r['topics'])
+              pdfs.append({'file':fn.name,'pages':len(d.pages),'items':count});return f'{len(d.pages)} A4 pages, print call 1'
+             test(f'print_{r["id"]}_{v}',printing)
+           # Direct URL close fallback. Browser may refuse closing a manually opened page; verify fallback if so.
+           def direct():
+            p.goto(base+'/dental-r13c-guide.html?role=patient');expect(p.locator('#ds-business-link')).to_be_visible();assert p.locator('#ds-business-link').get_attribute('href')=='hybrid.html'
+            try:p.locator('#ds-close-tab').click(no_wait_after=True)
+            except PlaywrightError as e:
+             if not p.is_closed() or 'Target page, context or browser has been closed' not in str(e):raise
+            assert p.is_closed() or p.locator('#ds-close-help').is_visible(),'direct URL close fallback';return 'direct URL fixed role link; close or fallback'
+           test('direct_url_close',direct);b.close()
+          test('zero_business_writes',lambda: '0' if not writes else (_ for _ in ()).throw(AssertionError(writes)))
+          test('zero_js_errors',lambda:'0' if not errors else (_ for _ in ()).throw(AssertionError(errors)))
+          report={'scope':'published GitHub Pages HTTPS sources and browser UI; real owner frontend with mock API (NOT real login); dedicated read-only demo; public guide and print; all non-static external network blocked; no live API or business writes; nonowner runtime not covered','source_manifest':manifest,'tests':tests,'pdfs':pdfs,'write_attempts':writes,'blocked_external':blocked,'errors':errors,'pass':sum(x['status']=='PASS' for x in tests),'fail':sum(x['status']=='FAIL' for x in tests)};(O/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2));print('RESULT',report['pass'],report['fail'],flush=True);sys.exit(bool(report['fail']))
+          DPRO_QA
+          python -m py_compile "$RUNNER_TEMP/dental-r13c-public-qa/public_qa.py"
+          git rev-parse HEAD > "$RUNNER_TEMP/dental-r13c-public-qa/checkout-head.txt"
+      - name: Public HTTPS integrity and browser QA (no live API)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python "$RUNNER_TEMP/dental-r13c-public-qa/public_qa.py" 2>&1 | tee "$RUNNER_TEMP/dental-r13c-public-qa/run.log"
+      - name: Upload public QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dental-r13c-public-qa
+          path: ${{ runner.temp }}/dental-r13c-public-qa/
+          if-no-files-found: warn
+          retention-days: 14
